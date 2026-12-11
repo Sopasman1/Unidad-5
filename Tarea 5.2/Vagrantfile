@@ -1,0 +1,116 @@
+# -*- mode: ruby -*-
+# vi: set ft=ruby :
+# ==============================================================================
+# Unidad 5 - Tarea 5.2: Despliegue de entorno virtualizado y redes virtuales
+# Hipervisor 1 (Entorno A): Oracle VirtualBox automatizado con Vagrant
+# Topología:
+#   - srv-edge-01   : NAT (eth0) + Bridged (eth1) + Host-Only (eth2) + Red Interna (eth3)
+#   - srv-backend-01: NAT (eth0) + Host-Only (eth1) + Red Interna aislada (eth2)
+# Recursos:
+#   - Asignación controlada de vCPU (cpuexecutioncap) y RAM
+#   - Discos adicionales con aprovisionamiento fino (Thin Provisioning VDI dinámico)
+#   - Carpetas compartidas anfitrión <-> huésped
+# ==============================================================================
+
+Vagrant.configure("2") do |config|
+  config.vm.box = "bento/ubuntu-24.04"
+  config.vm.box_check_update = false
+
+  # Carpeta compartida común (Anfitrión -> Huéspedes)
+  config.vm.synced_folder "./shared_data", "/mnt/shared_host", create: true
+
+  # ----------------------------------------------------------------------------
+  # VM 1: srv-edge-01 (Servidor Perimetral / Integrado a LAN Física)
+  # ----------------------------------------------------------------------------
+  config.vm.define "srv-edge-01" do |edge|
+    edge.vm.hostname = "srv-edge-01"
+
+    # Adaptador 2: Modo Puente (Bridged) - Integración directa a la red física
+    # Ajustar 'bridge' al nombre de la interfaz física del host si se requiere
+    edge.vm.network "public_network",
+      ip: "192.168.1.50",
+      netmask: "255.255.255.0",
+      auto_config: true
+
+    # Adaptador 3: Modo Host-Only - Gestión directa con el anfitrión
+    edge.vm.network "private_network",
+      ip: "192.168.56.10",
+      netmask: "255.255.255.0"
+
+    # Adaptador 4: Red Interna (Internal Network) - Segmentación hacia backend
+    edge.vm.network "private_network",
+      ip: "10.10.20.10",
+      netmask: "255.255.255.0",
+      virtualbox__intnet: "intnet_backend_seguro"
+
+    edge.vm.provider "virtualbox" do |vb|
+      vb.name = "u5_t52_srv_edge_01"
+      vb.cpus = 2
+      vb.memory = 2048
+      vb.gui = false
+
+      # Control de recursos físicos y controladores paravirtualizados
+      vb.customize ["modifyvm", :id, "--cpuexecutioncap", "80"]
+      vb.customize ["modifyvm", :id, "--paravirtprovider", "kvm"]
+      vb.customize ["modifyvm", :id, "--nictype1", "virtio"]
+      vb.customize ["modifyvm", :id, "--nictype2", "virtio"]
+      vb.customize ["modifyvm", :id, "--nictype3", "virtio"]
+      vb.customize ["modifyvm", :id, "--nictype4", "virtio"]
+      vb.customize ["modifyvm", :id, "--nicpromisc2", "allow-vms"]
+
+      # Disco secundario con aprovisionamiento fino (Thin Provisioning: --variant Standard)
+      disk_edge = "./disks/srv-edge-data-thin.vdi"
+      unless File.exist?(disk_edge)
+        Dir.mkdir("./disks") unless Dir.exist?("./disks")
+        vb.customize ["createmedium", "disk", "--filename", disk_edge, "--size", 10240, "--format", "VDI", "--variant", "Standard"]
+      end
+      vb.customize ["storageattach", :id, "--storagectl", "SATA Controller", "--port", 1, "--device", 0, "--type", "hdd", "--medium", disk_edge]
+    end
+
+    edge.vm.provision "shell", path: "scripts/provision-edge.sh"
+  end
+
+  # ----------------------------------------------------------------------------
+  # VM 2: srv-backend-01 (Servidor Backend Aislado - Sin Bridged)
+  # ----------------------------------------------------------------------------
+  config.vm.define "srv-backend-01" do |back|
+    back.vm.hostname = "srv-backend-01"
+
+    # Adaptador 1 (automático por Vagrant): Modo NAT para actualizaciones salientes
+    # Adaptador 2: Modo Host-Only - Aislado de la LAN física, accesible solo desde host/red privada
+    back.vm.network "private_network",
+      ip: "192.168.56.20",
+      netmask: "255.255.255.0"
+
+    # Adaptador 3: Red Interna (Internal Network) - Tráfico exclusivo VM <-> VM
+    back.vm.network "private_network",
+      ip: "10.10.20.20",
+      netmask: "255.255.255.0",
+      virtualbox__intnet: "intnet_backend_seguro"
+
+    back.vm.provider "virtualbox" do |vb|
+      vb.name = "u5_t52_srv_backend_01"
+      vb.cpus = 2
+      vb.memory = 1536
+      vb.gui = false
+
+      # Control de recursos físicos y balón de memoria (Memory Ballooning vía Guest Additions)
+      vb.customize ["modifyvm", :id, "--cpuexecutioncap", "75"]
+      vb.customize ["modifyvm", :id, "--paravirtprovider", "kvm"]
+      vb.customize ["modifyvm", :id, "--guestmemoryballoon", "256"]
+      vb.customize ["modifyvm", :id, "--nictype1", "virtio"]
+      vb.customize ["modifyvm", :id, "--nictype2", "virtio"]
+      vb.customize ["modifyvm", :id, "--nictype3", "virtio"]
+
+      # Disco secundario con aprovisionamiento fino (20 GB virtuales, consumo inicial ~2 MB)
+      disk_back = "./disks/srv-backend-data-thin.vdi"
+      unless File.exist?(disk_back)
+        Dir.mkdir("./disks") unless Dir.exist?("./disks")
+        vb.customize ["createmedium", "disk", "--filename", disk_back, "--size", 20480, "--format", "VDI", "--variant", "Standard"]
+      end
+      vb.customize ["storageattach", :id, "--storagectl", "SATA Controller", "--port", 1, "--device", 0, "--type", "hdd", "--medium", disk_back]
+    end
+
+    back.vm.provision "shell", path: "scripts/provision-backend.sh"
+  end
+end

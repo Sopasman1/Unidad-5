@@ -1,0 +1,136 @@
+# -*- mode: ruby -*-
+# vi: set ft=ruby :
+# ==============================================================================
+# Unidad 5 - Tarea 5.3: Proyecto Integrador de Virtualización de Servicios
+# Infraestructura como Código (IaC) - Topología Cliente/Servidor Segura
+#
+# Nodos y Servicios:
+#   1. srv-core  : DNS (BIND9 zona corp.local) + DHCP (ISC DHCP Server)
+#   2. srv-web   : Web HTTPS (Nginx TLS 1.3 + PHP-FPM conectado a BD y NFS)
+#   3. srv-data  : Base de Datos (MariaDB) + Almacenamiento (NFSv4 + Samba SMB3)
+#   4. cli-test  : Cliente Linux en subred DHCP para validación integral E2E
+#
+# Redes Virtuales:
+#   - Red de Gestión (Host-Only) : 192.168.56.0/24 (Anfitrión .1)
+#   - Red de Servicios Core/Datos: 10.50.10.0/24   (IntNet: corp_srv_net)
+#   - Red de Clientes LAN        : 10.50.20.0/24   (IntNet: corp_cli_net - DHCP)
+# ==============================================================================
+
+Vagrant.configure("2") do |config|
+  config.vm.box = "bento/ubuntu-24.04"
+  config.vm.box_check_update = false
+
+  # ----------------------------------------------------------------------------
+  # 1. srv-core: DNS (BIND9) + DHCP (ISC DHCP) + Router Interno entre subredes
+  # ----------------------------------------------------------------------------
+  config.vm.define "srv-core" do |core|
+    core.vm.hostname = "srv-core.corp.local"
+
+    # Gestión Host-Only
+    core.vm.network "private_network", ip: "192.168.56.10", netmask: "255.255.255.0"
+    # Red Interna de Servidores (Gateway 10.50.10.10)
+    core.vm.network "private_network", ip: "10.50.10.10", netmask: "255.255.255.0", virtualbox__intnet: "corp_srv_net"
+    # Red Interna de Clientes (Gateway y servidor DHCP 10.50.20.10)
+    core.vm.network "private_network", ip: "10.50.20.10", netmask: "255.255.255.0", virtualbox__intnet: "corp_cli_net"
+
+    core.vm.provider "virtualbox" do |vb|
+      vb.name = "u5_t53_srv_core"
+      vb.cpus = 2
+      vb.memory = 1536
+      vb.gui = false
+      vb.customize ["modifyvm", :id, "--cpuexecutioncap", "80"]
+      vb.customize ["modifyvm", :id, "--paravirtprovider", "kvm"]
+      vb.customize ["modifyvm", :id, "--nictype1", "virtio"]
+      vb.customize ["modifyvm", :id, "--nictype2", "virtio"]
+      vb.customize ["modifyvm", :id, "--nictype3", "virtio"]
+      vb.customize ["modifyvm", :id, "--nictype4", "virtio"]
+    end
+
+    core.vm.provision "shell", path: "scripts/provision-core-dns-dhcp.sh"
+  end
+
+  # ----------------------------------------------------------------------------
+  # 2. srv-data: Base de Datos (MariaDB) + Almacenamiento (NFSv4 & Samba SMB3)
+  # ----------------------------------------------------------------------------
+  config.vm.define "srv-data" do |data|
+    data.vm.hostname = "srv-data.corp.local"
+
+    # Gestión Host-Only
+    data.vm.network "private_network", ip: "192.168.56.30", netmask: "255.255.255.0"
+    # Red Interna de Servidores (Aislado: solo accesible en 10.50.10.0/24 y clientes autorizados vía router)
+    data.vm.network "private_network", ip: "10.50.10.30", netmask: "255.255.255.0", virtualbox__intnet: "corp_srv_net"
+
+    data.vm.provider "virtualbox" do |vb|
+      vb.name = "u5_t53_srv_data"
+      vb.cpus = 2
+      vb.memory = 2048
+      vb.gui = false
+      vb.customize ["modifyvm", :id, "--cpuexecutioncap", "85"]
+      vb.customize ["modifyvm", :id, "--paravirtprovider", "kvm"]
+      vb.customize ["modifyvm", :id, "--nictype1", "virtio"]
+      vb.customize ["modifyvm", :id, "--nictype2", "virtio"]
+      vb.customize ["modifyvm", :id, "--nictype3", "virtio"]
+
+      # Disco de almacenamiento dedicado con aprovisionamiento fino (30 GB dinámicos)
+      disk_data = "./disks/srv-data-storage-thin.vdi"
+      unless File.exist?(disk_data)
+        Dir.mkdir("./disks") unless Dir.exist?("./disks")
+        vb.customize ["createmedium", "disk", "--filename", disk_data, "--size", 30720, "--format", "VDI", "--variant", "Standard"]
+      end
+      vb.customize ["storageattach", :id, "--storagectl", "SATA Controller", "--port", 1, "--device", 0, "--type", "hdd", "--medium", disk_data]
+    end
+
+    data.vm.provision "shell", path: "scripts/provision-data-db-storage.sh"
+  end
+
+  # ----------------------------------------------------------------------------
+  # 3. srv-web: Servidor Web HTTPS (Nginx TLS + PHP-FPM + Cliente NFS)
+  # ----------------------------------------------------------------------------
+  config.vm.define "srv-web" do |web|
+    web.vm.hostname = "srv-web.corp.local"
+
+    # Gestión Host-Only
+    web.vm.network "private_network", ip: "192.168.56.20", netmask: "255.255.255.0"
+    # Red Interna de Servidores
+    web.vm.network "private_network", ip: "10.50.10.20", netmask: "255.255.255.0", virtualbox__intnet: "corp_srv_net"
+
+    web.vm.provider "virtualbox" do |vb|
+      vb.name = "u5_t53_srv_web"
+      vb.cpus = 2
+      vb.memory = 1536
+      vb.gui = false
+      vb.customize ["modifyvm", :id, "--cpuexecutioncap", "80"]
+      vb.customize ["modifyvm", :id, "--paravirtprovider", "kvm"]
+      vb.customize ["modifyvm", :id, "--nictype1", "virtio"]
+      vb.customize ["modifyvm", :id, "--nictype2", "virtio"]
+      vb.customize ["modifyvm", :id, "--nictype3", "virtio"]
+    end
+
+    web.vm.provision "shell", path: "scripts/provision-web-https.sh"
+  end
+
+  # ----------------------------------------------------------------------------
+  # 4. cli-test: Cliente de Validación (Recibe IP y DNS por DHCP desde srv-core)
+  # ----------------------------------------------------------------------------
+  config.vm.define "cli-test" do |cli|
+    cli.vm.hostname = "cli-test.corp.local"
+
+    # Gestión Host-Only
+    cli.vm.network "private_network", ip: "192.168.56.40", netmask: "255.255.255.0"
+    # Red Interna de Clientes con obtención dinámica de IP vía DHCP de srv-core
+    cli.vm.network "private_network", type: "dhcp", virtualbox__intnet: "corp_cli_net", auto_config: false
+
+    cli.vm.provider "virtualbox" do |vb|
+      vb.name = "u5_t53_cli_test"
+      vb.cpus = 1
+      vb.memory = 1024
+      vb.gui = false
+      vb.customize ["modifyvm", :id, "--paravirtprovider", "kvm"]
+      vb.customize ["modifyvm", :id, "--nictype1", "virtio"]
+      vb.customize ["modifyvm", :id, "--nictype2", "virtio"]
+      vb.customize ["modifyvm", :id, "--nictype3", "virtio"]
+    end
+
+    cli.vm.provision "shell", path: "scripts/provision-client.sh"
+  end
+end

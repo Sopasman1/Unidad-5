@@ -1,0 +1,19 @@
+<!-- ======================================================================= -->
+<!-- Red Virtual Aislada / Host-Only para KVM/QEMU + libvirt (Tarea 5.2)     -->
+<!-- Comandos de despliegue:                                                 -->
+<!--   virsh net-define libvirt/net-isolated-backend.xml                     -->
+<!--   virsh net-autostart net-isolated-backend                              -->
+<!--   virsh net-start net-isolated-backend                                  -->
+<!-- ======================================================================= -->
+<network>
+  <name>net-isolated-backend</name>
+  <bridge name="virbr-backend" stp="on" delay="0"/>
+  <!-- Sin elemento <forward/>: red estrictamente aislada (Host-Only) -->
+  <domain name="backend.internal"/>
+  <ip address="192.168.70.1" netmask="255.255.255.0">
+    <dhcp>
+      <range start="192.168.70.50" end="192.168.70.150"/>
+      <host mac="52:54:00:52:20:01" name="srv-kvm-backend-01" ip="192.168.70.20"/>
+    </dhcp>
+  </ip>
+</network>

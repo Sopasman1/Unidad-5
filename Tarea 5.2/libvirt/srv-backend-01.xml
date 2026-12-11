@@ -1,0 +1,102 @@
+<!-- ======================================================================= -->
+<!-- Definición declarativa de VM KVM/QEMU en libvirt (Tarea 5.2)            -->
+<!-- Características:                                                        -->
+<!--   - vCPU asignables dinámicamente (current=2, max=4)                    -->
+<!--   - RAM dinámica con Memory Ballooning (virtio-balloon)                 -->
+<!--   - Discos QCOW2 con aprovisionamiento fino (Thin Provisioning)         -->
+<!--   - Interfaces: Red NAT (default) + Red Aislada (net-isolated-backend)  -->
+<!--   - Carpeta compartida de alto rendimiento vía virtiofs                 -->
+<!-- Comandos previos para crear discos thin:                                -->
+<!--   qemu-img create -f qcow2 /var/lib/libvirt/images/srv-kvm-os.qcow2 25G -->
+<!--   qemu-img create -f qcow2 /var/lib/libvirt/images/srv-kvm-data.qcow2 40G -->
+<!--   virsh define libvirt/srv-backend-01.xml                               -->
+<!-- ======================================================================= -->
+<domain type="kvm">
+  <name>srv-kvm-backend-01</name>
+  <title>Servidor Backend Aislado - Unidad 5 Tarea 5.2</title>
+  <memory unit="MiB">4096</memory>
+  <currentMemory unit="MiB">2048</currentMemory>
+
+  <!-- Memoria compartida habilitada para soporte de virtiofs -->
+  <memoryBacking>
+    <source type="memfd"/>
+    <access mode="shared"/>
+  </memoryBacking>
+
+  <!-- vCPU con hotplug permitido hasta 4 núcleos -->
+  <vcpu placement="static" current="2">4</vcpu>
+  <cputune>
+    <shares>1024</shares>
+    <period>100000</period>
+    <quota>160000</quota>
+  </cputune>
+
+  <os>
+    <type arch="x86_64" machine="q35">hvm</type>
+    <boot dev="hd"/>
+  </os>
+
+  <features>
+    <acpi/>
+    <apic/>
+  </features>
+
+  <cpu mode="host-passthrough" check="none"/>
+
+  <clock offset="utc"/>
+
+  <devices>
+    <emulator>/usr/bin/qemu-system-x86_64</emulator>
+
+    <!-- Disco de sistema operativo QCOW2 (Thin Provisioning + discard/TRIM) -->
+    <disk type="file" device="disk">
+      <driver name="qemu" type="qcow2" cache="none" io="native" discard="unmap"/>
+      <source file="/var/lib/libvirt/images/srv-kvm-os.qcow2"/>
+      <target dev="vda" bus="virtio"/>
+    </disk>
+
+    <!-- Disco secundario de datos QCOW2 (40 GB virtuales, crecimiento dinámico) -->
+    <disk type="file" device="disk">
+      <driver name="qemu" type="qcow2" cache="none" io="native" discard="unmap"/>
+      <source file="/var/lib/libvirt/images/srv-kvm-data.qcow2"/>
+      <target dev="vdb" bus="virtio"/>
+    </disk>
+
+    <!-- Carpeta compartida anfitrión <-> huésped mediante virtiofs -->
+    <filesystem type="mount" accessmode="passthrough">
+      <driver type="virtiofs"/>
+      <source dir="/srv/host_shared_u5"/>
+      <target dir="host_shared"/>
+    </filesystem>
+
+    <!-- Adaptador 1: NAT (salida controlada a Internet para actualizaciones) -->
+    <interface type="network">
+      <mac address="52:54:00:52:10:01"/>
+      <source network="default"/>
+      <model type="virtio"/>
+    </interface>
+
+    <!-- Adaptador 2: Red Aislada / Host-Only (segmentación backend) -->
+    <interface type="network">
+      <mac address="52:54:00:52:20:01"/>
+      <source network="net-isolated-backend"/>
+      <model type="virtio"/>
+    </interface>
+
+    <!-- Dispositivo de Memory Ballooning paravirtualizado -->
+    <memballoon model="virtio">
+      <stats period="10"/>
+    </memballoon>
+
+    <serial type="pty">
+      <target port="0"/>
+    </serial>
+    <console type="pty">
+      <target type="serial" port="0"/>
+    </console>
+
+    <channel type="unix">
+      <target type="virtio" name="org.qemu.guest_agent.0"/>
+    </channel>
+  </devices>
+</domain>

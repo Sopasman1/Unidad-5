@@ -1,0 +1,21 @@
+; ==============================================================================
+; Archivo de zona DNS directa de referencia: corp.local (BIND9)
+; Nodo: srv-core.corp.local (10.50.10.10) - Unidad 5 Tarea 5.3
+; ==============================================================================
+$TTL    604800
+@       IN      SOA     ns1.corp.local. admin.corp.local. (
+                        2026121001 ; Serial
+                        604800     ; Refresh
+                        86400      ; Retry
+                        2419200    ; Expire
+                        604800 )   ; Negative Cache TTL
+;
+@       IN      NS      ns1.corp.local.
+
+ns1     IN      A       10.50.10.10
+core    IN      A       10.50.10.10
+web     IN      A       10.50.10.20
+www     IN      CNAME   web.corp.local.
+data    IN      A       10.50.10.30
+db      IN      CNAME   data.corp.local.
+files   IN      CNAME   data.corp.local.
